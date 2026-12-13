@@ -1,0 +1,53 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: storingsmelder
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: storingsmelder
+  template:
+    metadata:
+      labels:
+        app: storingsmelder
+    spec:
+      initContainers:
+        - name: wacht-op-db
+          image: postgres:17
+          command:
+            - sh
+            - -c
+            - until pg_isready -h db -p 5432 -t 2; do sleep 2; done
+        - name: initialiseer-db
+          image: &app-image ghcr.io/rayucll/storingsmelder:1.0
+          env: &app-env
+            # TODO (opdracht 3): haal het wachtwoord uit het manifest.
+            - name: DATABASE_URL
+              value: "postgresql://storing:pieterpost-lokaal-proef@db:5432/storingen"
+            - name: APP_TITEL
+              value: Pieterpost
+          command:
+            - python
+            - -c
+            - |
+              import os
+
+              import psycopg
+
+              # Door de vergrendeling maken de pods de tabel om de beurt aan.
+              with psycopg.connect(os.environ["DATABASE_URL"]) as verbinding:
+                  verbinding.execute("SELECT pg_advisory_xact_lock(1)")
+                  import app  # De bestaande applicatie maakt haar tabel bij import aan.
+      containers:
+        - name: storingsmelder
+          image: *app-image
+          ports:
+            - name: http
+              containerPort: 8000
+          env: *app-env
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: http
+            periodSeconds: 5
